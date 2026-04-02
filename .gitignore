@@ -1,0 +1,18 @@
+# Ignore sensitive AWS IoT certificates
+certificates/
+
+# Ignore python caches
+__pycache__/
+*.pyc
+
+# Ignore node caches
+node_modules/
+.npm/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Ignore API keys and configuration
+.env
+frontend/config.js

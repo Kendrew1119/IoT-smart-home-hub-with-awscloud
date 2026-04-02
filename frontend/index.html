@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Home Control</title>
+    <!-- Muji-style Typography -->
+    <link
+        href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@400;500;600&display=swap"
+        rel="stylesheet">
+    <!-- Font Awesome (Solid & Regular for toggles) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+    <div class="app-layout">
+        <!-- Persistent Sidebar Navigation -->
+        <nav class="sidebar">
+            <div class="sidebar-header">
+                <i class="fas fa-home brand-icon"></i>
+                <h2>Home</h2>
+            </div>
+            <ul class="nav-menu">
+                <li class="nav-item active" data-target="floorplan-view" title="Floor Plan">
+                    <i class="fas fa-map"></i>
+                </li>
+                <li class="nav-item" data-target="dashboard-view" title="Dashboard">
+                    <i class="fas fa-th-large"></i>
+                </li>
+            </ul>
+            <div class="sidebar-footer">
+                <div class="system-status" title="Connecting...">
+                    <div class="status-dot"></div>
+                </div>
+            </div>
+        </nav>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+
+            <!-- VIEW 1: Interactive Floor Plan -->
+            <section id="floorplan-view" class="view-section active">
+                <div class="floorplan-container">
+                    <img src="assets/muji_floor_plan.png" alt="Muji Floor Plan" class="floorplan-image">
+
+                    <!-- Interactive Hotspots (Absolute positioned over image) -->
+                    <!-- Position percentages are estimates based on standard floorplan generation -->
+
+                    <div class="hotspot" style="top: 52%; left: 50%;" data-device="dev-001">
+                        <div class="hotspot-pulse"></div>
+                        <i class="fas fa-temperature-half"></i>
+                        <span class="hotspot-label">Living Room Temp</span>
+                    </div>
+
+                    <div class="hotspot" style="top: 58%; left: 39%;" data-device="dev-006">
+                        <div class="hotspot-pulse"></div>
+                        <i class="fas fa-couch"></i>
+                        <span class="hotspot-label">Living Room</span>
+                    </div>
+
+                    <div class="hotspot" style="top: 80%; left: 57%;" data-device="dev-002">
+                        <div class="hotspot-pulse"></div>
+                        <i class="fas fa-lock"></i>
+                        <span class="hotspot-label">Front Door</span>
+                    </div>
+
+                    <div class="hotspot" style="top: 30%; left: 40%;" data-device="dev-003">
+                        <div class="hotspot-pulse"></div>
+                        <i class="fas fa-lightbulb"></i>
+                        <span class="hotspot-label">Kitchen Light</span>
+                    </div>
+
+                    <div class="hotspot" style="top: 25%; left: 60%;" data-device="dev-004">
+                        <div class="hotspot-pulse"></div>
+                        <i class="fas fa-snowflake"></i>
+                        <span class="hotspot-label">AC Unit</span>
+                    </div>
+
+                    <div class="hotspot" style="top: 45%; left: 65%;" data-device="dev-005">
+                        <div class="hotspot-pulse"></div>
+                        <i class="fas fa-music"></i>
+                        <span class="hotspot-label">Speaker</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 2: Dashboard Grid -->
+            <section id="dashboard-view" class="view-section hidden">
+                <header class="dashboard-header">
+                    <h1>My Devices</h1>
+                    <p class="subtitle">Quick overview of all home conditions.</p>
+                </header>
+                <div class="dashboard-grid" id="dashboard-grid-container">
+                    <!-- Cards populated via app.js -->
+                    <div class="loading-state">
+                        <i class="fas fa-circle-notch fa-spin"></i>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <!-- Control Modal Overlay (For Floorplan interaction) -->
+    <div id="control-modal" class="modal-overlay hidden">
+        <button class="modal-nav-btn prev-btn" id="modal-prev"><i class="fas fa-chevron-left"></i></button>
+        <div class="modal-content glass-card m-auto relative">
+            <button class="modal-close" id="close-modal"><i class="fas fa-times"></i></button>
+            <div id="modal-body">
+                <!-- Injected via app.js depending on device type -->
+            </div>
+        </div>
+        <button class="modal-nav-btn next-btn" id="modal-next"><i class="fas fa-chevron-right"></i></button>
+    </div>
+
+    <!-- Templates for different device cards (used in Dashboard) -->
+    <template id="card-template-light">
+        <div class="glass-card device-card">
+            <div class="card-header">
+                <i class="fas fa-lightbulb icon-light"></i>
+                <label class="toggle-switch">
+                    <input type="checkbox" class="device-toggle">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+            <div class="card-info">
+                <h3>Kitchen Lights</h3>
+                <p class="status-text">Off</p>
+                <div class="range-container">
+                    <i class="fas fa-sun text-small"></i>
+                    <input type="range" class="device-slider" min="0" max="100" value="0">
+                    <i class="fas fa-sun text-large"></i>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <template id="card-template-ac">
+        <div class="glass-card device-card">
+            <div class="card-header">
+                <i class="fas fa-snowflake icon-ac"></i>
+                <label class="toggle-switch">
+                    <input type="checkbox" class="device-toggle">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+            <div class="card-info">
+                <h3>Air Conditioner</h3>
+                <p class="status-text">24 °C</p>
+                <!-- Simple buttons for grid. Complex circular dial is in the Modal -->
+                <div class="stepper-control">
+                    <button class="stepper-btn minus"><i class="fas fa-minus"></i></button>
+                    <span class="stepper-value">24</span>
+                    <button class="stepper-btn plus"><i class="fas fa-plus"></i></button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <template id="card-template-speaker">
+        <div class="glass-card device-card">
+            <div class="card-header">
+                <i class="fas fa-music icon-speaker"></i>
+                <label class="toggle-switch">
+                    <input type="checkbox" class="device-toggle">
+                    <span class="slider round"></span>
+                </label>
+            </div>
+            <div class="card-info">
+                <h3>Speaker</h3>
+                <p class="status-text">Playing</p>
+                <div class="range-container">
+                    <i class="fas fa-volume-down"></i>
+                    <input type="range" class="device-slider" min="0" max="100" value="50">
+                    <i class="fas fa-volume-up"></i>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <template id="card-template-sensor">
+        <div class="glass-card device-card">
+            <div class="card-header">
+                <i class="fas fa-temperature-half icon-sensor"></i>
+            </div>
+            <div class="card-info">
+                <h3>Living Room</h3>
+                <p class="status-text">Monitoring</p>
+                <div class="sensor-readings">
+                    <div class="reading"><span class="val temp-val">--</span><span class="unit">°C</span></div>
+                    <div class="reading"><span class="val hum-val">--</span><span class="unit">%</span></div>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <template id="card-template-lock">
+        <div class="glass-card device-card">
+            <div class="card-header">
+                <i class="fas fa-lock icon-lock"></i>
+                <label class="toggle-switch">
+                    <input type="checkbox" class="device-toggle" checked>
+                    <span class="slider round"></span>
+                </label>
+            </div>
+            <div class="card-info">
+                <h3>Front Door</h3>
+                <p class="status-text">Locked</p>
+            </div>
+        </div>
+    </template>
+
+    <!-- Templates for Custom Modal Controls (Floorplan interactions) -->
+
+    <!-- Drag Slider for Lights (iOS Control Center Style) -->
+    <template id="modal-light-control">
+        <div class="custom-control-wrapper vertical-slider-mode">
+            <h3>Kitchen Lights</h3>
+            <p class="sub-status" id="modal-light-status">50%</p>
+            <div class="ios-slider-container" id="light-drag-area">
+                <div class="ios-slider-fill" id="light-fill" style="height: 50%;"></div>
+                <i class="fas fa-lightbulb ios-slider-icon"></i>
+            </div>
+        </div>
+    </template>
+
+    <!-- Sensor Modal: Live Temperature & Humidity -->
+    <template id="modal-sensor-control">
+        <div class="custom-control-wrapper sensor-modal-mode">
+            <h3 id="modal-sensor-title">Sensor</h3>
+            <p class="sub-status" id="modal-sensor-status">Monitoring</p>
+            <div class="sensor-modal-readings">
+                <div class="sensor-modal-card">
+                    <i class="fas fa-thermometer-half"></i>
+                    <span class="sensor-modal-val" id="modal-sensor-temp">--</span>
+                    <span class="sensor-modal-unit">°C</span>
+                    <span class="sensor-modal-label">Temperature</span>
+                </div>
+                <div class="sensor-modal-card">
+                    <i class="fas fa-droplet"></i>
+                    <span class="sensor-modal-val" id="modal-sensor-hum">--</span>
+                    <span class="sensor-modal-unit">%</span>
+                    <span class="sensor-modal-label">Humidity</span>
+                </div>
+            </div>
+
+        </div>
+    </template>
+
+    <!-- Speaker Modal: Vertical Volume Slider -->
+    <template id="modal-speaker-control">
+        <div class="custom-control-wrapper vertical-slider-mode">
+            <h3>Speaker</h3>
+            <p class="sub-status" id="modal-speaker-status">Paused</p>
+            <div class="vol-slider-wrapper">
+                <label class="vol-slider">
+                    <input type="range" class="vol-level" id="speaker-vol-range" min="0" max="100" value="50" />
+                    <svg class="vol-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="512"
+                        height="512">
+                        <g>
+                            <path
+                                d="M18.36 19.36a1 1 0 0 1-.705-1.71C19.167 16.148 20 14.142 20 12s-.833-4.148-2.345-5.65a1 1 0 1 1 1.41-1.419C20.958 6.812 22 9.322 22 12s-1.042 5.188-2.935 7.069a.997.997 0 0 1-.705.291z"
+                                fill="currentColor"></path>
+                            <path
+                                d="M15.53 16.53a.999.999 0 0 1-.703-1.711C15.572 14.082 16 13.054 16 12s-.428-2.082-1.173-2.819a1 1 0 1 1 1.406-1.422A6 6 0 0 1 18 12a6 6 0 0 1-1.767 4.241.996.996 0 0 1-.703.289zM12 22a1 1 0 0 1-.707-.293L6.586 17H4c-1.103 0-2-.897-2-2V9c0-1.103.897-2 2-2h2.586l4.707-4.707A.998.998 0 0 1 13 3v18a1 1 0 0 1-1 1z"
+                                fill="currentColor"></path>
+                        </g>
+                    </svg>
+                </label>
+            </div>
+            <button class="btn-muji-outline" id="speaker-play-btn">Play</button>
+        </div>
+    </template>
+
+    <!-- AC Modal: Gamepad Pad Style -->
+    <template id="modal-ac-control">
+        <div class="custom-control-wrapper ac-pad-mode">
+            <h3>Air Conditioner</h3>
+            <p class="sub-status" id="modal-ac-status">Off</p>
+            <div class="ac-device">
+                <div class="ac-temp-buttons">
+                    <button class="ac-temp-btn ac-minus" id="ac-pad-minus"><i class="fas fa-minus"></i></button>
+                    <button class="ac-temp-btn ac-plus" id="ac-pad-plus"><i class="fas fa-plus"></i></button>
+                </div>
+                <div class="ac-temp-display">
+                    <span class="ac-temp-val" id="ac-pad-temp">24</span>
+                    <span class="ac-temp-unit">°C</span>
+                </div>
+                <div class="ac-big-pad" id="ac-big-pad">
+                    <div class="ac-pad-status" id="ac-pad-label">OFF</div>
+                    <div class="ac-notch ac-n-top"></div>
+                    <div class="ac-notch ac-n-right"></div>
+                    <div class="ac-notch ac-n-bottom"></div>
+                    <div class="ac-notch ac-n-left"></div>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- Load config before app logic -->
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+</body>
+
+</html>

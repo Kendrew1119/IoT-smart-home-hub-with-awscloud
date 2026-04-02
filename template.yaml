@@ -1,0 +1,330 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Smart Home Hub IoT – Full backend infrastructure.
+  Deploys DynamoDB, IoT Core Topic Rule, Lambda, API Gateway, S3, and CloudFront.
+  UCCD2083 Cloud Computing & Services – Group Assignment (Smart Home Hub / IoT Data).
+
+# ==============================================================================
+# RESOURCES
+# ==============================================================================
+Resources:
+
+  # =============================================================
+  # 1. DATABASE – Amazon DynamoDB
+  # Purpose: Stores all telemetry data ingested from smart home
+  #          IoT devices. Each item is keyed by device_id (which
+  #          device sent it) and timestamp (when it was sent).
+  # =============================================================
+  SmartHomeDataTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: SmartHomeData
+      # Define the two key attributes
+      AttributeDefinitions:
+        - AttributeName: device_id
+          AttributeType: S          # String
+        - AttributeName: timestamp
+          AttributeType: N          # Number (epoch ms)
+      KeySchema:
+        - AttributeName: device_id
+          KeyType: HASH             # Partition key
+        - AttributeName: timestamp
+          KeyType: RANGE            # Sort key
+      # PROVISIONED mode with minimal capacity to stay within Free Tier
+      ProvisionedThroughput:
+        ReadCapacityUnits: 5
+        WriteCapacityUnits: 5
+
+  # =============================================================
+  # 2. DATA INGESTION – AWS IoT Core
+  # Purpose: Receives MQTT messages published to the topic
+  #          'smarthome/telemetry' by the device simulator and
+  #          automatically writes them into the DynamoDB table.
+  # =============================================================
+
+  # IAM Role that allows IoT Core to write to DynamoDB
+  IoTRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-IoTToDynamoRole"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: iot.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: IoTToDynamoDBPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: dynamodb:PutItem
+                Resource: !GetAtt SmartHomeDataTable.Arn
+
+  # IoT Topic Rule – listens on 'smarthome/telemetry' and inserts into DynamoDB
+  IoTTopicRule:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      RuleName: SmartHomeTelemetryRule
+      TopicRulePayload:
+        RuleDisabled: false
+        Sql: "SELECT * FROM 'smarthome/telemetry'"
+        Actions:
+          - DynamoDBv2:
+              # BUG FIX: RoleArn must be a direct child of DynamoDBv2,
+              # NOT nested inside PutItem.
+              RoleArn: !GetAtt IoTRole.Arn
+              PutItem:
+                TableName: !Ref SmartHomeDataTable
+
+  # =============================================================
+  # 3. SERVERLESS COMPUTE – AWS Lambda
+  # Purpose: A lightweight Python function that reads all device
+  #          data from DynamoDB and returns it as JSON with CORS
+  #          headers so the frontend can consume it.
+  # =============================================================
+
+  # IAM Role for the Lambda function
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-LambdaExecRole"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      # Basic execution role (CloudWatch Logs access)
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      # Additional policy: read from DynamoDB
+      Policies:
+        - PolicyName: DynamoDBReadAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:Scan
+                  - dynamodb:Query
+                Resource: !GetAtt SmartHomeDataTable.Arn
+
+  # The Lambda function itself (inline code)
+  GetSensorDataFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: GetSensorData
+      Runtime: python3.12
+      Handler: index.lambda_handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: 10
+      # BUG FIX: Environment must be a sibling of Code, not inside ZipFile.
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref SmartHomeDataTable
+      Code:
+        ZipFile: |
+          import json
+          import boto3
+          import decimal
+          import os
+          from boto3.dynamodb.conditions import Key
+
+          # Connect to DynamoDB using the table name from env vars
+          dynamodb = boto3.resource('dynamodb')
+          table_name = os.environ.get('TABLE_NAME', 'SmartHomeData')
+          table = dynamodb.Table(table_name)
+
+          class DecimalEncoder(json.JSONEncoder):
+              """Custom encoder to handle DynamoDB Decimal types."""
+              def default(self, obj):
+                  if isinstance(obj, decimal.Decimal):
+                      return int(obj) if obj % 1 == 0 else float(obj)
+                  return super().default(obj)
+
+          def lambda_handler(event, context):
+              """
+              Scans the SmartHomeData table and returns the latest
+              telemetry readings for each device as a JSON array.
+              """
+              try:
+                  # Scan for latest records (limited to 100 for performance)
+                  response = table.scan(Limit=100)
+                  items = response.get('Items', [])
+
+                  # Group by device_id and keep only the latest record per device
+                  latest = {}
+                  for item in items:
+                      did = item.get('device_id')
+                      ts  = item.get('timestamp', 0)
+                      if did not in latest or ts > latest[did].get('timestamp', 0):
+                          latest[did] = item
+
+                  result = list(latest.values())
+
+                  return {
+                      'statusCode': 200,
+                      'headers': {
+                          'Access-Control-Allow-Origin': '*',
+                          'Access-Control-Allow-Headers': 'Content-Type',
+                          'Access-Control-Allow-Methods': 'OPTIONS,GET'
+                      },
+                      'body': json.dumps(result, cls=DecimalEncoder)
+                  }
+              except Exception as e:
+                  return {
+                      'statusCode': 500,
+                      'headers': {
+                          'Access-Control-Allow-Origin': '*'
+                      },
+                      'body': json.dumps({'error': str(e)})
+                  }
+
+  # =============================================================
+  # 4. API LAYER – Amazon API Gateway (HTTP API v2)
+  # Purpose: Exposes a public GET /data endpoint that invokes
+  #          the Lambda function. The frontend fetches this URL
+  #          to get live device data.
+  # =============================================================
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: SmartHomeAPI
+      ProtocolType: HTTP
+      # Enable CORS so the browser can call this API from any origin
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowMethods:
+          - GET
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+
+  # Integration: connects the API to the Lambda function
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt GetSensorDataFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  # Route: GET /data → Lambda
+  ApiRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "GET /data"
+      Target: !Join [ "/", [ "integrations", !Ref ApiIntegration ] ]
+
+  # Stage: auto-deploy to 'prod'
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: prod
+      AutoDeploy: true
+
+  # Permission: allow API Gateway to invoke the Lambda
+  LambdaApiGatewayPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt GetSensorDataFunction.Arn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*/data"
+
+  # =============================================================
+  # 5. FRONTEND HOSTING – Amazon S3 + CloudFront
+  # Purpose: Hosts static website files (HTML, CSS, JS, images)
+  #          on S3 and distributes them globally via CloudFront
+  #          CDN for low-latency access.
+  # =============================================================
+
+  # S3 Bucket – stores the website files
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # Block direct public access; CloudFront will serve content
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: false
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: false
+
+  # Origin Access Control – allows only CloudFront to read from S3
+  CloudFrontOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-OAC"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # CloudFront Distribution
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        PriceClass: PriceClass_100    # Cheapest edge locations (Free Tier)
+        DefaultRootObject: index.html
+        Origins:
+          - DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            Id: FrontendBucketOrigin
+            S3OriginConfig:
+              OriginAccessIdentity: ''   # Required placeholder when using OAC
+            OriginAccessControlId: !GetAtt CloudFrontOriginAccessControl.Id
+        DefaultCacheBehavior:
+          TargetOriginId: FrontendBucketOrigin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+          CachedMethods:
+            - GET
+            - HEAD
+          ForwardedValues:
+            QueryString: false
+            Cookies:
+              Forward: none
+
+  # S3 Bucket Policy – only CloudFront can read objects
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontServicePrincipal
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "arn:aws:s3:::${FrontendBucket}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}"
+
+# ==============================================================================
+# OUTPUTS – Important URLs displayed after stack creation
+# ==============================================================================
+Outputs:
+  S3BucketName:
+    Description: Name of the S3 bucket (use this to upload frontend files)
+    Value: !Ref FrontendBucket
+
+  ApiGatewayEndpoint:
+    Description: URL of the API Gateway GET /data endpoint
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/prod/data"
+
+  CloudFrontDomainName:
+    Description: URL of the CloudFront Distribution for the frontend
+    Value: !Sub "https://${CloudFrontDistribution.DomainName}"
